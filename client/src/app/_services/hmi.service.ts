@@ -263,9 +263,6 @@ export class HmiService {
         });
         // devices values
         this.socket.on(IoEventTypes.DEVICE_VALUES, (message) => {
-<<<<<<< HEAD
-            const updateVariable = (id: string, value: any, timestamp: any, quality: any, address: any) => {
-=======
             if (message.cmd === 'unauthorized') {
                 // subscribed tags not authorized to read, their values are not sent
                 this.tagUnauthorizedNotifier.report(message.unauthorized);
@@ -279,7 +276,6 @@ export class HmiService {
                 return;
             }
             const updateVariable = (id: string, value: any, timestamp: any, quality: any) => {
->>>>>>> 7f785d82a2c2f51a2802bb008ec709e6221ed13b
                 if (Utils.isNullOrUndefined(this.variables[id])) {
                     this.variables[id] = new Variable(id, null, null);
                 }
