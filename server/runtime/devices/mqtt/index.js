@@ -8,6 +8,9 @@ const deviceUtils = require('../device-utils');
 const path = require('path');
 const fs = require('fs');
 
+// Reject oversized payloads before converting or copying them into tag state.
+const MAX_MQTT_PAYLOAD_SIZE = 2 * 1024 * 1024;
+
 function MQTTclient(_data, _logger, _events, _runtime) {
     var runtime = _runtime;
     var data = _data;                   // Current data
@@ -26,6 +29,7 @@ function MQTTclient(_data, _logger, _events, _runtime) {
     var topicsMap = {};                 // Map the topic subscribed, to check by on.message
     var memoryTagToPublish = new Map(); // Map tag to publish, content in topics as 'tag'
     var refTagToTopics = {};            // Map of Tag to Topic (with ref to other device tag)
+    var refPublishReceiver = null;      // Bound 'tag-value:changed' listener (registered once)
 
     const certificatesDir = _data.certificatesDir;
 
@@ -89,6 +93,12 @@ function MQTTclient(_data, _logger, _events, _runtime) {
                         });
                         client.on("close", function (err) {
                             logger.warn(`'${data.name}' client close ${data.property.address}`, true);
+                            // A broker that closes the socket without an MQTT error emits only 'close':
+                            // settle a connect still pending so the device can retry (no-op once settled).
+                            if (client && !client.connected) {
+                                _checkWorking(false);
+                                reject(err || new Error('connection closed'));
+                            }
                         });
                         client.on("error", function (err) {
                             logger.error(`'${data.name}' try to connect error! ${err}`);
@@ -126,6 +136,10 @@ function MQTTclient(_data, _logger, _events, _runtime) {
      */
     this.disconnect = function () {
         return new Promise(function (resolve, reject) {
+            if (refPublishReceiver) {
+                events.removeListener('tag-value:changed', refPublishReceiver);
+                refPublishReceiver = null;
+            }
             if (client) {
                 client.end(true, function (err) {
                     if (err) {
@@ -192,6 +206,9 @@ function MQTTclient(_data, _logger, _events, _runtime) {
                         resolve('ok');
                     });
                     browser.on('message', function (topic, msg, pkt) {
+                        if (msg.length > MAX_MQTT_PAYLOAD_SIZE) {
+                            return;
+                        }
                         if (callback) {
                             callback({ topic: topic, msg: msg.toString() });
                         }
@@ -375,6 +392,9 @@ function MQTTclient(_data, _logger, _events, _runtime) {
                         reject(err);
                     } else {
                         client.on('message', function (topicAddr, msg, pkt) {
+                            if (msg.length > MAX_MQTT_PAYLOAD_SIZE) {
+                                return;
+                            }
                             if (topicsMap[topicAddr]) {
                                 for (var i = 0; i < topicsMap[topicAddr].length; i++) {
                                     var id = topicsMap[topicAddr][i].id;
@@ -410,7 +430,10 @@ function MQTTclient(_data, _logger, _events, _runtime) {
      * Create the receiver of change tag value for the dependency in payload
      */
     var _createRefPublishReceiver = function () {
-        events.on('tag-value:changed', function (event) {
+        if (refPublishReceiver) {
+            return; // already bound for this device instance
+        }
+        refPublishReceiver = function (event) {
             try {
                 if (memoryTagToPublish.has(event.id)) {
                     // for topic with raw data (not depending from other tag)
@@ -429,7 +452,8 @@ function MQTTclient(_data, _logger, _events, _runtime) {
             } catch (err) {
                 console.error(err);
             }
-        });
+        };
+        events.on('tag-value:changed', refPublishReceiver);
     }
     /**
      * Map the topics to address (path)

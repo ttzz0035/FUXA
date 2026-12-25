@@ -117,36 +117,41 @@ export class ProjectService {
      * Load Project from Server if enable.
      * From Local Storage, from 'assets' if demo or create a local project
      */
-    private load(loadFull = false) {
+    private load(loadFull = false): Promise<void> {
         const requestId = ++this.projectLoadRequestId;
-        this.storage.getStorageProject(loadFull).subscribe(prj => {
-            if (requestId !== this.projectLoadRequestId) {
-                return;
-            }
-            if (!prj && this.appService.isDemoApp) {
-                console.log('create demo');
-                this.setNewProject();
-            } else if (this.appService.isClientApp) {
-                if (!prj && (this.storage as ResClientService).isReady) {
+        return new Promise(resolve => {
+            this.storage.getStorageProject(loadFull).subscribe(prj => {
+                if (requestId !== this.projectLoadRequestId) {
+                    resolve();
+                    return;
+                }
+                if (!prj && this.appService.isDemoApp) {
+                    console.log('create demo');
                     this.setNewProject();
+                } else if (this.appService.isClientApp) {
+                    if (!prj && (this.storage as ResClientService).isReady) {
+                        this.setNewProject();
+                    } else {
+                        this.loadingViews.clear();
+                        this.projectData = prj;
+                    }
+                    this.ready = true;
+                    this.notifyToLoadHmi();
                 } else {
                     this.loadingViews.clear();
                     this.projectData = prj;
+                    // copy to check before save
+                    this.projectOld = JSON.parse(JSON.stringify(this.projectData));
+                    this.ready = true;
+                    this.notifyToLoadHmi();
                 }
-                this.ready = true;
-                this.notifyToLoadHmi();
-            } else {
-                this.loadingViews.clear();
-                this.projectData = prj;
-                // copy to check before save
-                this.projectOld = JSON.parse(JSON.stringify(this.projectData));
-                this.ready = true;
-                this.notifyToLoadHmi();
-            }
-        }, err => {
-            if (requestId === this.projectLoadRequestId) {
-                console.error('FUXA load error', err);
-            }
+                resolve();
+            }, err => {
+                if (requestId === this.projectLoadRequestId) {
+                    console.error('FUXA load error', err);
+                }
+                resolve();
+            });
         });
     }
 
@@ -204,15 +209,29 @@ export class ProjectService {
     }
 
     importDevices(devices: Device[]) {
-        if (!devices) {
+        if (!Array.isArray(devices)) {
             this.notifyError('msg.import-devices-error');
-        } else {
-            devices.forEach(device => {
-                if (device.id && device.name) {
-                    this.setDevice(device, null, null);
-                }
-            });
+            return;
         }
+
+        const validDevices = devices.filter(device => device?.id && device?.name);
+        const nameOwners = new Map<string, string>();
+        Object.values(this.getDevices() || {}).forEach((device: Device) => {
+            if (device?.id && device?.name) {
+                nameOwners.set(device.name, device.id);
+            }
+        });
+
+        for (const device of validDevices) {
+            const owner = nameOwners.get(device.name);
+            if (owner && owner !== device.id) {
+                this.notifyError('msg.import-devices-error');
+                return;
+            }
+            nameOwners.set(device.name, device.id);
+        }
+
+        validDevices.forEach(device => this.setDevice(device, null, null));
     }
 
     exportAlarms() {
@@ -259,8 +278,8 @@ export class ProjectService {
         });
     }
 
-    reload(loadFull = false) {
-        this.load(loadFull);
+    reload(loadFull = false): Promise<void> {
+        return this.load(loadFull);
     }
 
     /**
@@ -1149,11 +1168,12 @@ export class ProjectService {
         }
     }
 
-    private notifyError(msgCode: string) {
+    private notifyError(msgCode: string, details?: string) {
         this.translateService.get(msgCode).subscribe((msg: string) => {
             if (msg) {
-                console.error(`FUXA Error: ${msg}`);
-                this.toastr.error(msg, '', {
+                const error = details ? `${msg} (${details})` : msg;
+                console.error(`FUXA Error: ${error}`);
+                this.toastr.error(error, '', {
                     timeOut: 3000,
                     closeButton: true,
                     disableTimeOut: true
@@ -1215,18 +1235,15 @@ export class ProjectService {
     }
 
     verifyProject(prj: ProjectData): boolean {
-        let result = true;
-        if (Utils.isNullOrUndefined(prj.version)) {
-            result = false;
-        } else if (Utils.isNullOrUndefined(prj.hmi)) {
-            result = false;
-        } else if (Utils.isNullOrUndefined(prj.devices)) {
-            result = false;
+        const requiredFields = ['version', 'hmi', 'devices'] as const;
+        const missingFields = (!prj || typeof prj !== 'object')
+            ? requiredFields
+            : requiredFields.filter(field => Utils.isNullOrUndefined(prj[field]));
+        if (missingFields.length) {
+            this.notifyError('msg.project-format-error', missingFields.join(', '));
+            return false;
         }
-        if (!result) {
-            this.notifyError('msg.project-format-error');
-        }
-        return result;
+        return true;
     }
 
     verifyView(view: View): boolean {

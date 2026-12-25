@@ -26,6 +26,7 @@ import { ValueComponent } from '../gauges/controls/value/value.component';
 import { GaugeProgressComponent } from '../gauges/controls/gauge-progress/gauge-progress.component';
 import { GaugeSemaphoreComponent } from '../gauges/controls/gauge-semaphore/gauge-semaphore.component';
 import { HtmlSwitchPropertyComponent } from '../gauges/controls/html-switch/html-switch-property/html-switch-property.component';
+import { PanelPropertyComponent } from '../gauges/controls/panel/panel-property/panel-property.component';
 
 import { GridsterItem } from 'angular-gridster2';
 import { CardConfigComponent, CardConfigType } from './card-config/card-config.component';
@@ -121,6 +122,7 @@ export class EditorComponent implements OnInit, AfterViewInit, OnDestroy {
     mapsViewType = ViewType.maps;
     shapesGrps = [];
     private gaugesRef = {};
+    private removedGaugeSettings: { [id: string]: GaugeSettings } = {};
 
     private subscriptionSave: Subscription;
     private subscriptionLoad: Subscription;
@@ -258,7 +260,16 @@ export class EditorComponent implements OnInit, AfterViewInit, OnDestroy {
                     }
                 },
                 (eleadded) => {
-                    let ga: GaugeSettings = this.getGaugeSettings(eleadded, this.ctrlInitParams);
+                    if (eleadded.restoreFromHistory) {
+                        const restoredSettings = this.removedGaugeSettings[eleadded.id];
+                        if (restoredSettings) {
+                            this.currentView.items[eleadded.id] = restoredSettings;
+                            delete this.removedGaugeSettings[eleadded.id];
+                        }
+                        return;
+                    }
+                    let ga: GaugeSettings = this.removedGaugeSettings[eleadded.id] || this.getGaugeSettings(eleadded, this.ctrlInitParams);
+                    delete this.removedGaugeSettings[eleadded.id];
                     this.checkGaugeAdded(ga);
                     setTimeout(() => {
                         this.setMode('select', false);
@@ -395,6 +406,21 @@ export class EditorComponent implements OnInit, AfterViewInit, OnDestroy {
             return this.currentView.svgcontent;
         }
         return this.winRef.nativeWindow.svgEditor.getSvgString();
+    }
+
+    private destroyRemovedGauges() {
+        Object.keys(this.removedGaugeSettings).forEach(id => {
+            const gauge = this.gaugesRef[id]?.ref;
+            if (gauge && typeof gauge.ngOnDestroy === 'function') {
+                try {
+                    gauge.ngOnDestroy();
+                } catch (err) {
+                    console.error(err);
+                }
+            }
+            delete this.gaugesRef[id];
+        });
+        this.removedGaugeSettings = {};
     }
 
     /**
@@ -542,7 +568,10 @@ export class EditorComponent implements OnInit, AfterViewInit, OnDestroy {
                 }
 
                 // check gauge to init
+                this.destroyRemovedGauges();
                 this.gaugesRef = {};
+                this.removedGaugeSettings = {};
+
                 if (v) { this.projectService.cleanView(v); }
                 setTimeout(() => {
                     for (let key in v.items) {
@@ -772,16 +801,17 @@ export class EditorComponent implements OnInit, AfterViewInit, OnDestroy {
         if (this.currentView && this.currentView.items && ele) {
             for (let i = 0; i < ele.length; i++) {
                 if (this.currentView.items[ele[i].id]) {
+                    this.removedGaugeSettings[ele[i].id] = this.currentView.items[ele[i].id];
                     delete this.currentView.items[ele[i].id];
-                    if (this.gaugesRef.hasOwnProperty(ele[i].id)) {
-                        if (this.gaugesRef[ele[i].id].ref && this.gaugesRef[ele[i].id].ref['ngOnDestroy']) {
-                            try {
-                                this.gaugesRef[ele[i].id].ref['ngOnDestroy']();
-                            } catch (e) {
-                                console.error(e);
-                            }
-                        }
-                    }
+                    // if (this.gaugesRef.hasOwnProperty(ele[i].id)) {
+                    //     if (this.gaugesRef[ele[i].id].ref && this.gaugesRef[ele[i].id].ref['ngOnDestroy']) {
+                    //         try {
+                    //             this.gaugesRef[ele[i].id].ref['ngOnDestroy']();
+                    //         } catch (e) {
+                    //             console.error(e);
+                    //         }
+                    //     }
+                    // }
                 }
             }
         }
@@ -797,7 +827,32 @@ export class EditorComponent implements OnInit, AfterViewInit, OnDestroy {
             {color = color.slice(1);}
         let alfa = 100;
         if (this.winRef.nativeWindow.svgEditor) {
-            this.winRef.nativeWindow.svgEditor.setColor(color, alfa, 'fill');
+            const svgEditor = this.winRef.nativeWindow.svgEditor;
+            const selected = svgEditor.getSelectedElements().filter(element => !!element);
+            const getFillTargets = (element: Element): Element[] => {
+                if (element.getAttribute('type')?.startsWith(HtmlImageComponent.TypeTag)) {
+                    const background = HtmlImageComponent.getBackgroundElement(element);
+                    return background ? [background] : [];
+                }
+                if (element.querySelector(`[type^="${HtmlImageComponent.TypeTag}"]`)) {
+                    return Array.from(element.children).flatMap(getFillTargets);
+                }
+                return [element];
+            };
+            const targets = selected.flatMap(getFillTargets);
+            const changeSelection = selected.length !== targets.length || selected.some((element, index) => element !== targets[index]);
+            try {
+                // The SVG editor recolors every descendant of a group. Image controls
+                // already have a background rect behind their foreignObject content.
+                if (changeSelection) {
+                    svgEditor.selectOnly(targets);
+                }
+                svgEditor.setColor(color, alfa, 'fill');
+            } finally {
+                if (changeSelection) {
+                    svgEditor.selectOnly(selected);
+                }
+            }
         }
         // this.fillcolor;
     }
@@ -1380,7 +1435,7 @@ export class EditorComponent implements OnInit, AfterViewInit, OnDestroy {
                     names: names
                 }
             });
-        } else if (dlgType === GaugeDialogType.Table || dlgType === GaugeDialogType.Panel) {
+        } else if (dlgType === GaugeDialogType.Table) {
             this.gaugeDialog.type = dlgType;
             this.gaugeDialog.data = {
                 settings: tempsettings, dlgType: dlgType, names: names
@@ -1390,6 +1445,15 @@ export class EditorComponent implements OnInit, AfterViewInit, OnDestroy {
             }
             this.reloadGaugeDialog = !this.reloadGaugeDialog;
             return;
+        } else if (dlgType === GaugeDialogType.Panel) {
+            dialogRef = this.dialog.open(PanelPropertyComponent, {
+                position: { top: '60px' },
+                data: {
+                    settings: tempsettings, dlgType: dlgType, names: names,
+                    devices: Object.values(this.projectService.getDevices()),
+                    views: hmi.views, view: this.currentView
+                }
+            });
         } else if (dlgType === GaugeDialogType.Video) {
             this.gaugeDialog.type = dlgType;
             this.gaugeDialog.data = {
@@ -1425,6 +1489,20 @@ export class EditorComponent implements OnInit, AfterViewInit, OnDestroy {
                 withEvents: eventsSupported,
                 withActions: actionsSupported,
                 languageTextEnabled: !!this.isSelectedElementToEnableLanguageTextSettings()
+            };
+            if (!this.sidePanel.opened) {
+                this.sidePanel.toggle();
+            }
+            this.reloadGaugeDialog = !this.reloadGaugeDialog;
+            return;
+        } else if (dlgType === GaugeDialogType.Recipe) {
+            this.gaugeDialog.type = dlgType;
+            this.gaugeDialog.data = {
+                settings: tempsettings,
+                withEvents: false,
+                withActions: false,
+                withBitmask: false,
+                languageTextEnabled: false
             };
             if (!this.sidePanel.opened) {
                 this.sidePanel.toggle();

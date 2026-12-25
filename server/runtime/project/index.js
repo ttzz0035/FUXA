@@ -58,12 +58,15 @@ function init(_settings, log, _runtime) {
  */
 function load() {
     return new Promise(function (resolve, reject) {
-        data = { devices: {}, hmi: { views: [] }, texts: [], alarms: [], ar: { enabled: false, markers: [] } };
+        data = { devices: {}, hmi: { views: [] }, texts: [], alarms: [], recipes: [], ar: { enabled: false, markers: [] } };
         // load general data
         prjstorage.getSection(prjstorage.TableType.GENERAL).then(grows => {
             for (var ig = 0; ig < grows.length; ig++) {
                 if (grows[ig].name === ProjectDataCmdType.HmiLayout) {
                     data.hmi[grows[ig].name] = JSON.parse(grows[ig].value);
+                } else if (grows[ig].name === ProjectDataCmdType.ClientAccess) {
+                    // Persist under camelCase so client and getClientAccess stay in sync
+                    data.clientAccess = JSON.parse(grows[ig].value);
                 } else {
                     data[grows[ig].name] = JSON.parse(grows[ig].value);
                 }
@@ -103,7 +106,17 @@ function load() {
                                 callback(err);
                             });
                         },
-                        // step 3 get notifications
+                        // step 3 get recipes
+                        function (callback) {
+                            getRecipes().then(recipes => {
+                                data.recipes = recipes || [];
+                                callback();
+                            }).catch(function (err) {
+                                logger.error(`project.prjstorage-failed-to-load! '${prjstorage.TableType.RECIPES}' ${err}`);
+                                callback(err);
+                            });
+                        },
+                        // step 4 get notifications
                         function (callback) {
                             getNotifications().then(notifications => {
                                 data.notifications = notifications;
@@ -113,7 +126,7 @@ function load() {
                                 callback(err);
                             });
                         },
-                        // step 4 get scripts
+                        // step 5 get scripts
                         function (callback) {
                             getScripts().then(scripts => {
                                 data.scripts = scripts;
@@ -123,7 +136,7 @@ function load() {
                                 callback(err);
                             });
                         },
-                        // step 5 get reports
+                        // step 6 get reports
                         function (callback) {
                             getReports().then(reports => {
                                 data.reports = reports;
@@ -133,7 +146,7 @@ function load() {
                                 callback(err);
                             });
                         },
-                        // step 6 get MapsLocations
+                        // step 7 get MapsLocations
                         function (callback) {
                             getMapsLocations().then(locations => {
                                 data.mapsLocations = locations;
@@ -143,7 +156,7 @@ function load() {
                                 callback(err);
                             });
                         },
-                        // step 7 get AR markers
+                        // step 8 get AR markers
                         function (callback) {
                             getArMarkers().then(markers => {
                                 if (!data.ar) {
@@ -248,6 +261,14 @@ function setProjectData(cmd, value) {
                 section.table = prjstorage.TableType.ALARMS;
                 section.name = value.name;
                 toremove = removeAlarm(value);
+            } else if (cmd === ProjectDataCmdType.SetRecipe) {
+                section.table = prjstorage.TableType.RECIPES;
+                section.name = value.id;
+                setRecipe(value);
+            } else if (cmd === ProjectDataCmdType.DelRecipe) {
+                section.table = prjstorage.TableType.RECIPES;
+                section.name = value.id;
+                toremove = removeRecipe(value);
             } else if (cmd === ProjectDataCmdType.SetNotification) {
                 section.table = prjstorage.TableType.NOTIFICATIONS;
                 section.name = value.id;
@@ -416,6 +437,13 @@ function setClientAccess(clientAccess) {
 }
 
 /**
+ * Frontend Script Access allow-list (system functions callable from client scripts)
+ */
+function getClientAccess() {
+    return data.clientAccess || data['client-access'] || { scriptSystemFunctions: [] };
+}
+
+/**
  * Set or add if not exist (check with taxt.name) the Text in Project
  * @param {*} text
  */
@@ -482,6 +510,43 @@ function removeAlarm(alarm) {
         for (var i = 0; i < data.alarms.length; i++) {
             if (data.alarms[i].name === alarm.name) {
                 data.alarms.splice(i, 1);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * Set or add if not exist (check with recipe.id) the Recipe template in Project
+ * @param {*} recipe
+ */
+function setRecipe(recipe) {
+    if (!data.recipes) {
+        data.recipes = [];
+    }
+    var pos = -1;
+    for (var i = 0; i < data.recipes.length; i++) {
+        if (data.recipes[i].id === recipe.id) {
+            pos = i;
+        }
+    }
+    if (pos >= 0) {
+        data.recipes[pos] = recipe;
+    } else {
+        data.recipes.push(recipe);
+    }
+}
+
+/**
+ * Remove the Recipe template from Project
+ * @param {*} recipe
+ */
+function removeRecipe(recipe) {
+    if (data.recipes) {
+        for (var i = 0; i < data.recipes.length; i++) {
+            if (data.recipes[i].id === recipe.id) {
+                data.recipes.splice(i, 1);
                 return true;
             }
         }
@@ -707,6 +772,27 @@ function getProjectView(viewId, userPermission) {
 function setProject(prjcontent) {
     return new Promise(function (resolve, reject) {
         try {
+            // Lazy responses contain view summaries, not replacement content.
+            const views = prjcontent?.hmi?.views;
+            if (Array.isArray(views) && views.some(view => view?.lazy === true)) {
+                const savedViews = new Map((data.hmi?.views || []).map(view => [view.id, view]));
+                const fullViews = [];
+                for (const view of views) {
+                    if (view?.lazy !== true) {
+                        fullViews.push(view);
+                        continue;
+                    }
+                    const savedView = savedViews.get(view.id);
+                    if (!savedView || savedView.lazy === true) {
+                        reject({code: 'lazy_view_not_found', message: `Unable to resolve lazy view '${view.id}'.`});
+                        return;
+                    }
+                    const fullView = Object.assign({}, savedView, view);
+                    delete fullView.lazy;
+                    fullViews.push(fullView);
+                }
+                prjcontent = Object.assign({}, prjcontent, {hmi: Object.assign({}, prjcontent.hmi, {views: fullViews})});
+            }
             prjstorage.clearAll().then(result => {
                 var scs = [];
                 Object.keys(prjcontent).forEach((key) => {
@@ -754,6 +840,14 @@ function setProject(prjcontent) {
                         if (alarms && alarms.length) {
                             for (var i = 0; i < alarms.length; i++) {
                                 scs.push({ table: prjstorage.TableType.ALARMS, name: alarms[i].name, value: alarms[i] });
+                            }
+                        }
+                    } else if (key === 'recipes') {
+                        // recipe templates
+                        var recipes = prjcontent[key];
+                        if (recipes && recipes.length) {
+                            for (var i = 0; i < recipes.length; i++) {
+                                scs.push({ table: prjstorage.TableType.RECIPES, name: recipes[i].id, value: recipes[i] });
                             }
                         }
                     } else if (key === 'notifications') {
@@ -906,6 +1000,40 @@ function getAlarms() {
 }
 
 /**
+ * Get the recipe templates
+ */
+function getRecipes() {
+    return new Promise(function (resolve, reject) {
+        prjstorage.getSection(prjstorage.TableType.RECIPES).then(drows => {
+            if (drows.length > 0) {
+                var recipes = [];
+                for (var id = 0; id < drows.length; id++) {
+                    recipes.push(JSON.parse(drows[id].value));
+                }
+                resolve(recipes);
+            } else {
+                resolve([]);
+            }
+        }).catch(function (err) {
+            logger.error(`project.prjstorage.get-recipes failed! '${prjstorage.TableType.RECIPES} ${err}'`);
+            reject(err);
+        });
+    });
+}
+
+function getRecipe(recipeId) {
+    return (data.recipes || []).find(recipe => recipe.id === recipeId) || null;
+}
+
+function getRecipesData() {
+    return data.recipes || [];
+}
+
+function getRecipesSync() {
+    return data.recipes || [];
+}
+
+/**
  * Get the notifications
  */
  function getNotifications() {
@@ -1051,6 +1179,15 @@ function _filterProjectPermission(userPermission, options = {}) {
         result.hmi.views = result.hmi.views.filter(view => view.id === options.viewId || view.name === options.viewId);
     }
     const projectPermission = runtime.checkPermission(userPermission, false);
+    if (Array.isArray(result.recipes)) {
+        result.recipes = result.recipes.filter(recipe => {
+            if (!recipe || !runtime.checkPermission) {
+                return !!recipe;
+            }
+            const recipePermission = runtime.checkPermission(userPermission, recipe, false, true);
+            return recipePermission?.show !== false;
+        });
+    }
     if (!projectPermission.show || !projectPermission.enabled) {   // is admin or secure disabled
         // from device remove the not used (no permission)
         // delete result.devices;
@@ -1205,6 +1342,8 @@ const ProjectDataCmdType = {
     DelText: 'del-text',
     SetAlarm: 'set-alarm',
     DelAlarm: 'del-alarm',
+    SetRecipe: 'set-recipe',
+    DelRecipe: 'del-recipe',
     SetNotification: 'set-notification',
     DelNotification: 'del-notification',
     SetScript: 'set-script',
@@ -1224,9 +1363,14 @@ module.exports = {
     getServer: getServer,
     getDevice: getDevice,
     getAlarms: getAlarms,
+    getRecipes: getRecipes,
+    getRecipe: getRecipe,
+    getRecipesData: getRecipesData,
+    getRecipesSync: getRecipesSync,
     getNotifications: getNotifications,
     getScripts: getScripts,
     getReports: getReports,
+    getClientAccess: getClientAccess,
     getArMarkers: getArMarkers,
     getDeviceProperty: getDeviceProperty,
     setDeviceProperty: setDeviceProperty,

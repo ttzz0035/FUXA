@@ -24,11 +24,11 @@ function Report(_property, _runtime) {
                 if (!_isToExecute(time) && !force) {
                     resolve(true);
                 } else {
-                    await _createPdfBinary().then(filepath => {
+                    await _createPdfBinary().then(async filepath => {
                         if (property.receiver) {
                             let subject = `Report ${property.name}`;
                             let attachments = { path: filepath };
-                            runtime.notificatorMgr.sendMailMessage(null, property.receiver, subject, '', null, attachments).then(function () {
+                            await runtime.notificatorMgr.sendMailMessage(null, property.receiver, subject, '', null, attachments).then(function () {
                                 logger.info(`report.sended.successful: ${new Date()} ${property.receiver} ${property.name}`);
                             }).catch(function (senderr) {
                                 logger.error(`report.send.failed: ${senderr}`);
@@ -89,8 +89,10 @@ function Report(_property, _runtime) {
             let pdfmake = new Pdfmake(fonts);
             await _getPdfContent(property).then(content => {
                 let docPath = path.join(runtime.settings.reportsDir,`${property.name}_${utils.getDate(new Date())}.pdf`);
-                pdfDoc = pdfmake.createPdfKitDocument(content, {});
+                const pdfDoc = pdfmake.createPdfKitDocument(content, {});
                 const stream = fs.createWriteStream(docPath);
+                stream.on("error", reject);
+                pdfDoc.on("error", reject);
                 pdfDoc.pipe(stream);
                 pdfDoc.end();
                 stream.on("finish", function() {
@@ -242,7 +244,7 @@ function Report(_property, _runtime) {
             yesterday.setDate(yesterday.getDate() - 1);
             return {
                 begin: new Date(yesterday.getFullYear(), yesterday.getMonth(), yesterday.getDate()),
-                end: new Date(yesterday.getFullYear(), yesterday.getMonth(), yesterday.getDate(), 23, 59, 59)
+                end: new Date(yesterday.getFullYear(), yesterday.getMonth(), yesterday.getDate(), 23, 59, 59, 999)
             };
         } else if (dateRange === ReportDateRangeType.week) {
             var lastWeek = new Date(currentTime || Date.now());
@@ -251,13 +253,13 @@ function Report(_property, _runtime) {
             lastWeek = new Date(lastWeek.setDate(diff));
             return {
                 begin: new Date(lastWeek.getFullYear(), lastWeek.getMonth(), lastWeek.getDate()),
-                end: new Date(lastWeek.getFullYear(), lastWeek.getMonth(), lastWeek.getDate() + 6, 23, 59, 59)
+                end: new Date(lastWeek.getFullYear(), lastWeek.getMonth(), lastWeek.getDate() + 6, 23, 59, 59, 999)
             };
         } else if (dateRange === ReportDateRangeType.month) {
             var lastMonth = new Date(currentTime || Date.now());
             return {
                 begin: new Date(lastMonth.getFullYear(), lastMonth.getMonth() - 1, 1, 0, 0, 0),
-                end: new Date(lastMonth.getFullYear(), lastMonth.getMonth(), 0, 23, 59, 59)
+                end: new Date(lastMonth.getFullYear(), lastMonth.getMonth(), 0, 23, 59, 59, 999)
             };
         } else {
             return {

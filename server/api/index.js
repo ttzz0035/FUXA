@@ -20,6 +20,7 @@ var scriptsApi = require('./scripts');
 var resourcesApi = require('./resources');
 var daqApi = require('./daq');
 var schedulerApi = require('./scheduler');
+var recipesApi = require('./recipes');
 var commandApi = require('./command');
 const reports = require('../dist/reports.service');
 const reportsApi = new reports.ReportsApiService();
@@ -83,6 +84,8 @@ function init(_server, _runtime) {
             apiApp.use(daqApi.app());
             schedulerApi.init(runtime, authMiddleware, verifyGroups);
             apiApp.use(schedulerApi.app());
+            recipesApi.init(runtime, authMiddleware, verifyGroups);
+            apiApp.use(recipesApi.app());
             scriptsApi.init(runtime, authMiddleware, verifyGroups);
             apiApp.use(scriptsApi.app());
             resourcesApi.init(runtime, authMiddleware, verifyGroups);
@@ -245,6 +248,7 @@ function getPublicSettings(settings) {
     if (tosend.daqstore) {
         delete tosend.daqstore.url;
         delete tosend.daqstore.host;
+        delete tosend.daqstore.configurationString;
     }
     return tosend;
 }
@@ -252,6 +256,8 @@ function getPublicSettings(settings) {
 function getSanitizedSettings(settings) {
     const tosend = JSON.parse(JSON.stringify(settings));
     delete tosend.secretCode;
+    // TLS options may contain private key and certificate material.
+    delete tosend.https;
     if (tosend.smtp) {
         delete tosend.smtp.password;
     }
@@ -292,6 +298,9 @@ function mergeUserSettings(settings) {
         runtime.settings.authRateLimitMax = settings.authRateLimitMax;
     }
     runtime.settings.secureEnabled = settings.secureEnabled;
+    if (!utils.isNullOrUndefined(settings.secureOnlyEditor)) {
+        runtime.settings.secureOnlyEditor = settings.secureOnlyEditor;
+    }
     runtime.settings.logFull = settings.logFull;
     runtime.settings.userRole = settings.userRole;
     runtime.settings.nodeRedEnabled = settings.nodeRedEnabled;
@@ -337,11 +346,11 @@ async function getCurrentTokenUser(req) {
 
     try {
         const users = await runtime.users.getUsers({ username: req.userId });
-        if (users && users.length && !utils.isNullOrUndefined(users[0].groups)) {
+        if (users && users.length && (!utils.isNullOrUndefined(users[0].groups) || runtime.settings.userRole)) {
             return {
                 username: users[0].username,
                 fullname: users[0].fullname,
-                groups: users[0].groups,
+                groups: utils.isNullOrUndefined(users[0].groups) ? 0 : users[0].groups,
                 info: users[0].info
             };
         }

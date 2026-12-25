@@ -29,11 +29,12 @@ import { HtmlButtonComponent } from '../gauges/controls/html-button/html-button.
 import { User } from '../_models/user';
 import { UserInfo } from '../users/user-edit/user-edit.component';
 import { Intervals } from '../_helpers/intervals';
-import { Script, ScriptMode } from '../_models/script';
+import { Script, ScriptMode, ScriptSchedulingMode } from '../_models/script';
 import { ScriptService } from '../_services/script.service';
 // declare var panzoom: any;
 
 import { ToastrService } from 'ngx-toastr';
+import { TranslateService } from '@ngx-translate/core';
 import { LanguageService, LanguageConfiguration } from '../_services/language.service';
 import { Language } from '../_models/language';
 
@@ -79,6 +80,8 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
     private subscriptionAlarmsStatus: Subscription;
     private subscriptiongoTo: Subscription;
     private subscriptionOpen: Subscription;
+    private subscriptionWriteUnauthorized: Subscription;
+    private loginDialogRef: MatDialogRef<LoginComponent> = null;
     private destroy$ = new Subject<void>();
     loggedUser$: Observable<User>;
     language$: Observable<LanguageConfiguration>;
@@ -91,6 +94,7 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
         private route: ActivatedRoute,
         private hmiService: HmiService,
         private toastr: ToastrService,
+        private translateService: TranslateService,
         private scriptService: ScriptService,
         private languageService: LanguageService,
         private authService: AuthService,
@@ -119,6 +123,11 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
             this.subscriptionOpen = this.hmiService.onOpen.subscribe((viewToOpen: ScriptOpenCard) => {
                 const viewId = this.projectService.getViewId(viewToOpen.viewName);
                 this.fuxaview.onOpenCard(viewId, null, viewId, viewToOpen.options);
+            });
+            this.subscriptionWriteUnauthorized = this.hmiService.onWriteUnauthorized.subscribe(() => {
+                if (!this.isLoggedIn()) {
+                    this.onLogin();
+                }
             });
 
             this.language$ = this.languageService.languageConfig$;
@@ -163,6 +172,9 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
             if (this.subscriptiongoTo) {
                 this.subscriptiongoTo.unsubscribe();
             }
+            if (this.subscriptionWriteUnauthorized) {
+                this.subscriptionWriteUnauthorized.unsubscribe();
+            }
             this.destroy$.next(null);
             this.destroy$.complete();
             this.intervalsScript.clearIntervals();
@@ -188,7 +200,8 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
                     script.scheduling.interval * 1000,
                     this.scriptService.evalScript,
                     script,
-                    this.scriptService
+                    this.scriptService,
+                    script.scheduling.mode === ScriptSchedulingMode.start
                 );
             }
         });
@@ -246,6 +259,7 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
                 // try iframe link
             });
         }
+        this.onAlarmsShowMode('close');
         this.checkToCloseSideNav();
     }
 
@@ -299,20 +313,42 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
                 }
             });
         } else {
+            if (this.loginDialogRef) {
+                return;
+            }
             let dialogConfig = {
                 data: {},
                 disableClose: true,
                 autoFocus: false,
-                ...(this.hmi.layout.loginoverlaycolor && this.hmi.layout.loginoverlaycolor !== LoginOverlayColorType.none) && {
+                ...(this.hmi?.layout?.loginoverlaycolor && this.hmi.layout.loginoverlaycolor !== LoginOverlayColorType.none) && {
                     backdropClass: this.hmi.layout.loginoverlaycolor === LoginOverlayColorType.black ? 'backdrop-black' : 'backdrop-white'
                 }
             };
 
-            let dialogRef = this.dialog.open(LoginComponent, dialogConfig);
+            let dialogRef = this.loginDialogRef = this.dialog.open(LoginComponent, dialogConfig);
             dialogRef.afterClosed().subscribe(result => {
+                this.loginDialogRef = null;
+                // resync the display in case the rejected write's optimistic value is still showing (e.g. user cancelled sign-in)
+                this.hmiService.askDeviceValues();
+                if (!result) {
+                    return;
+                }
                 const userInfo = new UserInfo(this.authService.getUser()?.info);
-                if (userInfo.start) {
-                    this.onGoToPage(userInfo.start);
+                const userStart = this.hmi.views?.find(x => x.id === userInfo.start);
+                if (userStart) {
+                    this.onGoToPage(userStart.id, true);
+                } else {
+                    // Without a user-specific start page, explicitly navigate
+                    // to the project default after authentication. The project
+                    // reload emits its HMI event before its lazy view finishes
+                    // loading, so this keeps the post-login render in sync.
+                    const viewName = this.route.snapshot.queryParamMap.get('viewName')?.trim();
+                    const queryView = viewName ? this.hmi.views?.find(x => x.name === viewName) : null;
+                    const projectStart = this.hmi.views?.find(x => x.id === this.hmi.layout?.start) || this.hmi.views?.[0];
+                    const startView = queryView || projectStart;
+                    if (startView) {
+                        this.onGoToPage(startView.id, true);
+                    }
                 }
             });
         }
@@ -387,7 +423,15 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
             if (!viewToShow) {
                 viewToShow = this.hmi.views[0];
             }
-            let startView = this.hmi.views.find(x => x.name === this.route.snapshot.queryParamMap.get('viewName')?.trim());
+            if (this.isLoggedIn()) {
+                const userInfo = new UserInfo(this.authService.getUser()?.info);
+                const userStartView = this.hmi.views.find(x => x.id === userInfo.start);
+                if (userStartView) {
+                    viewToShow = userStartView;
+                }
+            }
+            const viewName = this.route.snapshot.queryParamMap.get('viewName')?.trim();
+            let startView = viewName ? this.hmi.views.find(x => x.name === viewName) : null;
             if (startView) {
                 viewToShow = startView;
             }

@@ -5,7 +5,10 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 
 const authJwt = require('../../api/jwt-helper');
-const { createNodeRedAuthMiddleware } = require('../../integrations/node-red');
+const {
+    createNodeRedAuthMiddleware,
+    isAuthorizedNodeRedWebSocket
+} = require('../../integrations/node-red');
 
 const SECRET = 'node-red-security-test-secret';
 
@@ -123,24 +126,32 @@ describe('Node-RED secure mode authorization', () => {
         expect(result.res.statusCode).to.equal(403);
     });
 
-    it('allows an authenticated user with numeric groups', async () => {
+    it('rejects an authenticated non-admin user with numeric groups', async () => {
         const token = jwt.sign({ id: 'operator', groups: 2 }, SECRET, { expiresIn: '1h' });
         const result = await authorize({ 'x-access-token': token });
 
-        expect(result.allowed).to.equal(true);
-        expect(result.res.statusCode).to.equal(200);
+        expect(result.allowed).to.equal(false);
+        expect(result.res.statusCode).to.equal(403);
     });
 
-    it('allows an authenticated role-based user without groups in the JWT', async () => {
+    it('rejects an authenticated role-based user without groups in the JWT', async () => {
         const token = jwt.sign({ id: 'role-user' }, SECRET, { expiresIn: '1h' });
         const result = await authorize({ 'x-access-token': token });
 
-        expect(result.allowed).to.equal(true);
-        expect(result.res.statusCode).to.equal(200);
+        expect(result.allowed).to.equal(false);
+        expect(result.res.statusCode).to.equal(403);
     });
 
-    it('allows an authenticated user with no assigned groups', async () => {
+    it('rejects an authenticated user with no assigned groups', async () => {
         const token = jwt.sign({ id: 'no-group-user', groups: 0 }, SECRET, { expiresIn: '1h' });
+        const result = await authorize({ 'x-access-token': token });
+
+        expect(result.allowed).to.equal(false);
+        expect(result.res.statusCode).to.equal(403);
+    });
+
+    it('allows an authenticated administrator', async () => {
+        const token = jwt.sign({ id: 'admin', groups: -1 }, SECRET, { expiresIn: '1h' });
         const result = await authorize({ 'x-access-token': token });
 
         expect(result.allowed).to.equal(true);
@@ -173,7 +184,7 @@ describe('Node-RED secure mode authorization', () => {
     });
 
     it('preserves query-token login, cookie creation and clean redirect', async () => {
-        const token = jwt.sign({ id: 'operator', groups: 2 }, SECRET, { expiresIn: '1h' });
+        const token = jwt.sign({ id: 'admin', groups: -1 }, SECRET, { expiresIn: '1h' });
         const result = await authorize({}, {
             method: 'GET',
             query: { token, tab: 'flows' },
@@ -188,7 +199,7 @@ describe('Node-RED secure mode authorization', () => {
     });
 
     it('preserves authenticated cookie access', async () => {
-        const token = jwt.sign({ id: 'operator', groups: 2 }, SECRET, { expiresIn: '1h' });
+        const token = jwt.sign({ id: 'admin', groups: -1 }, SECRET, { expiresIn: '1h' });
         const result = await authorize({ cookie: `other=value; nodered_auth=${token}` });
 
         expect(result.allowed).to.equal(true);
@@ -223,6 +234,45 @@ describe('Node-RED secure mode authorization', () => {
         expect(result.allowed).to.equal(true);
     });
 
+    it('requires an administrator for Node-RED WebSocket connections in secure mode', () => {
+        const guestRequest = {
+            url: '/nodered/comms',
+            headers: { cookie: `nodered_auth=${authJwt.getGuestToken()}` }
+        };
+        const adminToken = jwt.sign({ id: 'admin', groups: -1 }, SECRET, { expiresIn: '1h' });
+        const adminRequest = {
+            url: '/nodered/comms',
+            headers: { cookie: `nodered_auth=${adminToken}` }
+        };
+
+        expect(isAuthorizedNodeRedWebSocket(guestRequest, {
+            settings: { secureEnabled: true, nodeRedAuthMode: 'secure' }, authJwt
+        })).to.equal(false);
+        expect(isAuthorizedNodeRedWebSocket({ url: '/nodered/comms', headers: {} }, {
+            settings: { secureEnabled: true, nodeRedAuthMode: 'secure' }, authJwt
+        })).to.equal(false);
+        expect(isAuthorizedNodeRedWebSocket(adminRequest, {
+            settings: { secureEnabled: true, nodeRedAuthMode: 'secure' }, authJwt
+        })).to.equal(true);
+    });
+
+    it('preserves public dashboard WebSockets and guest data channels', () => {
+        const guestRequest = {
+            url: '/dashboard/comms',
+            headers: { cookie: `nodered_auth=${authJwt.getGuestToken()}` }
+        };
+
+        expect(isAuthorizedNodeRedWebSocket(guestRequest, {
+            settings: { secureEnabled: true, nodeRedAuthMode: 'secure' }, authJwt
+        })).to.equal(true);
+    });
+
+    it('preserves Node-RED WebSocket access in legacy-open mode', () => {
+        expect(isAuthorizedNodeRedWebSocket({ url: '/nodered/comms', headers: {} }, {
+            settings: { secureEnabled: true, nodeRedAuthMode: 'legacy-open' }, authJwt
+        })).to.equal(true);
+    });
+
     it('enforces the same policy when mounted by Express', async () => {
         const app = express();
         app.use('/nodered', middleware, (req, res) => res.status(200).send('allowed'));
@@ -230,7 +280,7 @@ describe('Node-RED secure mode authorization', () => {
         const guest = await request(app, '/nodered/flows', {
             'x-access-token': authJwt.getGuestToken()
         });
-        const userToken = jwt.sign({ id: 'operator', groups: 2 }, SECRET, { expiresIn: '1h' });
+        const userToken = jwt.sign({ id: 'admin', groups: -1 }, SECRET, { expiresIn: '1h' });
         const user = await request(app, `/nodered/?token=${userToken}`);
 
         expect(guest.statusCode).to.equal(403);

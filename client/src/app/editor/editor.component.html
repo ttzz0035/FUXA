@@ -28,9 +28,6 @@
         <div *ngSwitchCase="gaugeDialogType.Table">
             <app-table-property [data]="gaugeDialog.data" [reload]="reloadGaugeDialog" (onPropChanged)="onGaugeDialogChanged($event)"></app-table-property>
         </div>
-        <div *ngSwitchCase="gaugeDialogType.Panel">
-            <app-panel-property [data]="gaugeDialog.data" [reload]="reloadGaugeDialog" (onPropChanged)="onGaugeDialogChanged($event)"></app-panel-property>
-        </div>
         <div *ngSwitchCase="gaugeDialogType.Pipe">
             <app-pipe-property [data]="gaugeDialog.data" [reload]="reloadGaugeDialog" (onPropChanged)="onGaugeDialogChanged($event)"></app-pipe-property>
         </div>
@@ -39,6 +36,9 @@
         </div>
         <div *ngSwitchCase="gaugeDialogType.Scheduler">
             <app-scheduler-property [data]="gaugeDialog.data" [reload]="reloadGaugeDialog" (onPropChanged)="onGaugeDialogChanged($event)"></app-scheduler-property>
+        </div>
+        <div *ngSwitchCase="gaugeDialogType.Recipe">
+            <app-recipe-property [data]="gaugeDialog.data" [reload]="reloadGaugeDialog" (onPropChanged)="onGaugeDialogChanged($event)"></app-recipe-property>
         </div>
     </div>
 </mat-drawer>
@@ -207,6 +207,10 @@
                                 (click)="setMode('own_ctrl-scheduler')">
                                 <span class="material-icon-tool material-icons" style="font-size: 23px;">schedule</span>
                             </div>
+                            <div class="svg-tool-button" matTooltip="{{'editor.controls-recipe' | translate}}" [ngClass]="{'svg-tool-active': isModeActive('own_ctrl-recipe')}"
+                                (click)="setMode('own_ctrl-recipe')">
+                                <span class="material-icon-tool material-icons" style="font-size: 23px;">receipt</span>
+                            </div>
                         </div>
                     </mat-expansion-panel>
                     <!-- SHAPES -->
@@ -262,6 +266,9 @@
             <!-- SVG-EDITOR -->
             <div [style.display]="(editorMode === editorModeType.SVG)?'block':'none' ">
                 <!-- RIGHT BAR -->
+                <!-- SVG-Edit focuses this off-screen bridge while editing text. Keep it
+                     outside collapsible panels so their display state cannot hide it. -->
+                <input id="text" type="text" size="35" />
                 <div class="svg-tools-fly" [style.display]="(isAnySelected)?'block':'none' " (mouseenter)="onFlyEnter()" (touchstart)="onFlyEnter()">
                     <mat-expansion-panel class="svg-workarea-fly-p" (opened)="panelPropertyIdOpenState = true" (closed)="panelPropertyIdOpenState = false" hideToggle="true"
                         expanded="true" style="display:none">
@@ -446,9 +453,6 @@
                                             </select>
                                         </div>
                                     </div>
-
-                                    <!-- Not visible, but still used -->
-                                    <input id="text" type="text" size="35" />
                                 </div>
                                 <div id="image_panel">
                                     <div class="svg-property-split2">

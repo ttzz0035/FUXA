@@ -11,9 +11,19 @@
     </div>
     <div mat-dialog-content class="content" *ngIf="!isToRemove">
         <div style="display: block;">
-            <div class="my-form-field" style="display: block;margin-bottom: 10px;">
+            <div class="my-form-field name-field"
+                style="display: block;margin-bottom: 10px;">
                 <span>{{'device.property-name' | translate}}</span>
                 <input [(ngModel)]="data.device.name" style="width: 350px" type="text" [disabled]="isFuxaServer">
+            </div>
+            <!-- device permission: on the right of the type/polling/enable row (float placed before the row) -->
+            <div *ngIf="canPermission()" class="my-form-field"
+                style="float: right;margin-bottom: 10px;text-align: center;width: 80px;">
+                <span>{{'device.list-permission' | translate}}</span>
+                <button mat-icon-button (click)="onEditPermission()"
+                    matTooltip="{{'device.list-device-permission' | translate}}" style="margin-top: -8px;">
+                    <mat-icon>{{ hasPermission() ? 'lock' : 'lock_open' }}</mat-icon>
+                </button>
             </div>
             <div class="my-form-field" style="display: inline-block;margin-bottom: 10px;" *ngIf="!isFuxaServer">
                 <span>{{'device.property-type' | translate}}</span>
@@ -42,19 +52,19 @@
                     </mat-option>
                 </mat-select>
             </div>
-            <div *ngIf="canEnable()" class="my-form-field"
+            <div *ngIf="canEnable()" class="my-form-field vertical-top ml10"
                 style="display: inline-block;margin-bottom: 10px;text-align: center;width: 80px;">
                 <span>{{'device.property-enable' | translate}}</span>
                 <mat-slide-toggle color="primary" [(ngModel)]="data.device.enabled"></mat-slide-toggle>
             </div>
-            <div *ngIf="data.device.property && data.device.type" [ngSwitch]="data.device.type">
+            <div *ngIf="data.device.property && data.device.type" [ngSwitch]="data.device.type" style="clear: both;">
                 <div *ngSwitchCase="deviceType.OPCUA">
                     <div class="my-form-field" style="display: block;margin-bottom: 10px;">
                         <span>{{'device.property-address-opc' | translate}}</span>
                         <input [(ngModel)]="data.device.property.address" style="width: 350px" type="ip"
                             (click)="onAddressChanged()">
                     </div>
-                    <div class="my-form-field" class="my-expansion-panel">
+                    <div class="my-form-field my-expansion-panel opcua-security-panel">
                         <mat-expansion-panel #panelProperty (closed)="onPropertyExpand(false)"
                             (opened)="onPropertyExpand(true);onCheckOpcUaServer()">
                             <mat-expansion-panel-header class="header" [collapsedHeight]="'32px'"
@@ -134,20 +144,47 @@
                         <span>{{'device.property-slot' | translate}}</span>
                         <input numberOnly [(ngModel)]="data.device.property.slot" style="width: 80px" type="text">
                     </div>
+                    <div class="my-form-field" style="display: inline-block;margin-bottom: 10px;margin-left: 15px;">
+                        <span>{{'device.property-s7-driver' | translate}}</span>
+                        <mat-select [(ngModel)]="data.device.property.driver" style="width: 160px">
+                            <mat-option value="snap7">snap7 (native)</mat-option>
+                            <mat-option value="nodes7">nodes7 (pure JS)</mat-option>
+                        </mat-select>
+                    </div>
+                    <div *ngIf="data.device.property.driver === 'nodes7'"
+                        style="display: block;margin-bottom: 10px;padding-left: 10px;border-left: 2px solid #ccc;">
+                        <div style="font-size: 12px;color:#888;margin-bottom:5px;">
+                            {{'device.property-s7-nodes7-hint' | translate}}</div>
+                        <div class="my-form-field" style="display: inline-block;padding-right: 10px;">
+                            <span>{{'device.property-s7-tsap-local' | translate}}</span>
+                            <input [(ngModel)]="data.device.property.tsapLocal" placeholder="0x0100"
+                                style="width: 90px" type="text">
+                        </div>
+                        <div class="my-form-field" style="display: inline-block;padding-right: 10px;">
+                            <span>{{'device.property-s7-tsap-remote' | translate}}</span>
+                            <input [(ngModel)]="data.device.property.tsapRemote" placeholder="0x0201"
+                                style="width: 90px" type="text">
+                        </div>
+                        <div class="my-form-field" style="display: inline-block;">
+                            <span>{{'device.property-s7-timeout' | translate}}</span>
+                            <input numberOnly [(ngModel)]="data.device.property.timeout" placeholder="5000"
+                                style="width: 90px" type="number">
+                        </div>
+                    </div>
                 </div>
                 <div *ngSwitchCase="deviceType.ModbusRTU">
-                    <div class="mb10 block">
+                    <div class="mb10 block modbus-connection-row">
                         <div class="my-form-field inbk">
                             <span>{{'device.property-connection-options' | translate}}</span>
-                            <mat-select [(value)]="data.device.property.connectionOption" style="width: 200px">
+                            <mat-select [(value)]="data.device.property.connectionOption" style="width: 100%">
                                 <mat-option *ngFor="let value of modbusRtuOptionType" [value]="value">
                                     {{ value }}
                                 </mat-option>
                             </mat-select>
                         </div>
-                        <div class="my-form-field inbk ml10 ftr">
+                        <div class="my-form-field inbk">
                             <span>{{'device.property-socket-reuse' | translate}}</span>
-                            <mat-select [(value)]="data.device.property.socketReuse" style="width: 130px">
+                            <mat-select [(value)]="data.device.property.socketReuse" style="width: 100%">
                                 <mat-option [value]=""></mat-option>
                                 <mat-option *ngFor="let mode of modbusReuseModeType | enumToArray" [value]="mode.key">
                                     {{ mode.value }}
@@ -155,15 +192,15 @@
                             </mat-select>
                         </div>
                     </div>
-                    <div style="display: block;margin-bottom: 10px;">
+                    <div class="modbus-slave-row">
                         <div class="my-form-field" style="display: inline-block;">
                             <span>{{'device.property-serialport' | translate}}</span>
-                            <input [(ngModel)]="data.device.property.address" style="width: 262px" type="ip"
+                            <input [(ngModel)]="data.device.property.address" style="width: 100%" type="ip"
                                 (click)="onAddressChanged()">
                         </div>
-                        <div class="my-form-field" style="display: inline-block;margin-left: 15px;">
+                        <div class="my-form-field" style="display: inline-block;">
                             <span>{{'device.property-slave-id' | translate}}</span>
-                            <input numberOnly [(ngModel)]="data.device.property.slaveid" style="width: 65px"
+                            <input numberOnly [(ngModel)]="data.device.property.slaveid" style="width: 100px"
                                 type="text">
                         </div>
                     </div>
@@ -199,7 +236,7 @@
                             </mat-option>
                         </mat-select>
                     </div>
-                    <div class="mb10 block">
+                    <div class="mb10 block modbus-timing-row">
                         <div class="my-form-field inbk" style="width: 100px; text-align: center;">
                             <span>{{'device.property-tockenized' | translate}}</span>
                             <mat-slide-toggle color="primary"
@@ -213,7 +250,7 @@
                         <div class="my-form-field inbk"
                             style="display: inline-block;margin-bottom: 10px;margin-left: 25px;">
                             <span>{{'device.property-timeout' | translate}}</span>
-                            <input numberOnly [(ngModel)]="data.device.property.timeout" style="width: 135px"
+                            <input numberOnly [(ngModel)]="data.device.property.timeout" style="width: 155px"
                                 type="number">
                         </div>
                     </div>
@@ -226,18 +263,18 @@
                     </div>
                 </div>
                 <div *ngSwitchCase="deviceType.ModbusTCP">
-                    <div class="mb10 block">
+                    <div class="mb10 block modbus-connection-row">
                         <div class="my-form-field inbk">
                             <span>{{'device.property-connection-options' | translate}}</span>
-                            <mat-select [(value)]="data.device.property.connectionOption" style="width: 200px">
+                            <mat-select [(value)]="data.device.property.connectionOption" style="width: 100%">
                                 <mat-option *ngFor="let value of modbusTcpOptionType" [value]="value">
                                     {{ value }}
                                 </mat-option>
                             </mat-select>
                         </div>
-                        <div class="my-form-field inbk ml10 ftr">
+                        <div class="my-form-field inbk">
                             <span>{{'device.property-socket-reuse' | translate}}</span>
-                            <mat-select [(value)]="data.device.property.socketReuse" style="width: 130px">
+                            <mat-select [(value)]="data.device.property.socketReuse" style="width: 100%">
                                 <mat-option [value]=""></mat-option>
                                 <mat-option *ngFor="let mode of modbusReuseModeType | enumToArray" [value]="mode.key">
                                     {{ mode.value }}
@@ -245,16 +282,18 @@
                             </mat-select>
                         </div>
                     </div>
-                    <div class="my-form-field" style="display: inline-block;margin-bottom: 10px;">
+                    <div class="modbus-slave-row">
+                    <div class="my-form-field" style="display: inline-block;">
                         <span>{{'device.property-address-port' | translate}}</span>
-                        <input [(ngModel)]="data.device.property.address" style="width: 262px" type="ip"
+                        <input [(ngModel)]="data.device.property.address" style="width: 100%" type="ip"
                             (click)="onAddressChanged()">
                     </div>
-                    <div class="my-form-field" style="display: inline-block;margin-left: 15px;">
+                    <div class="my-form-field" style="display: inline-block;">
                         <span>{{'device.property-slave-id' | translate}}</span>
-                        <input numberOnly [(ngModel)]="data.device.property.slaveid" style="width: 65px" type="text">
+                        <input numberOnly [(ngModel)]="data.device.property.slaveid" style="width: 100px" type="text">
                     </div>
-                    <div class="mb10 block">
+                    </div>
+                    <div class="mb10 block modbus-timing-row">
                         <div class="my-form-field inbk" style="width: 100px; text-align: center;">
                             <span>{{'device.property-tockenized' | translate}}</span>
                             <mat-slide-toggle color="primary"
@@ -268,7 +307,7 @@
                         <div class="my-form-field inbk"
                             style="display: inline-block;margin-bottom: 10px;margin-left: 25px;">
                             <span>{{'device.property-timeout' | translate}}</span>
-                            <input numberOnly [(ngModel)]="data.device.property.timeout" style="width: 135px"
+                            <input numberOnly [(ngModel)]="data.device.property.timeout" style="width: 165px"
                                 type="number">
                         </div>
                     </div>
@@ -302,7 +341,7 @@
                         <input [(ngModel)]="data.device.property.address" style="width: 350px" type="ip"
                             (click)="onAddressChanged()">
                     </div>
-                    <div class="my-form-field" class="my-expansion-panel">
+                    <div class="my-form-field my-expansion-panel webapi-result-panel">
                         <mat-expansion-panel [disabled]="!data.device.property.method || !data.device.property.address"
                             #panelProperty (closed)="onPropertyExpand(false)"
                             (opened)="onPropertyExpand(true);onCheckWebApi()">
@@ -327,18 +366,185 @@
                         </mat-expansion-panel>
                     </div>
                 </div>
+                <div *ngSwitchCase="deviceType.IoTHTTP" class="iothttp-config">
+                    <div class="my-form-field block mb10">
+                        <span>{{'device.iothttp-url' | translate}}</span>
+                        <input [(ngModel)]="data.device.property.address" type="text" placeholder="http://192.168.0.50">
+                    </div>
+                    <div class="iothttp-connection-row">
+                        <div class="my-form-field">
+                            <span>{{'device.iothttp-method' | translate}}</span>
+                            <mat-select [(value)]="data.device.property.method">
+                                <mat-option *ngFor="let m of iotReadMethods" [value]="m">{{ m }}</mat-option>
+                            </mat-select>
+                        </div>
+                        <div class="my-form-field">
+                            <span>{{'device.iothttp-timeout' | translate}}</span>
+                            <input numberOnly [(ngModel)]="data.device.property.timeout" type="number">
+                        </div>
+                        <div class="my-form-field iothttp-toggle">
+                            <span>{{'device.iothttp-verify-tls' | translate}}</span>
+                            <mat-slide-toggle color="primary" [(ngModel)]="data.device.property.verifyTls"></mat-slide-toggle>
+                        </div>
+                        <div class="my-form-field iothttp-toggle">
+                            <span>{{'device.iothttp-stream' | translate}}</span>
+                            <mat-slide-toggle color="primary" [(ngModel)]="data.device.property.stream"></mat-slide-toggle>
+                        </div>
+                    </div>
+                    <div class="my-form-field block">
+                        <span>{{'device.iothttp-profile' | translate}}</span>
+                        <mat-select [(value)]="iotProfile" (selectionChange)="applyIotProfile($event.value)">
+                            <mat-option *ngFor="let pr of iotProfiles" [value]="pr">{{'device.iothttp-profile.' + pr | translate}}</mat-option>
+                        </mat-select>
+                    </div>
+                    <div class="iot-help mb10">{{'device.iothttp-profile.' + iotProfile + 'Hint' | translate}}</div>
+                    <div class="iothttp-grid">
+                        <div class="my-form-field">
+                            <span>{{'device.iothttp-auth-mode' | translate}}</span>
+                            <mat-select [(value)]="data.device.property.authMode">
+                                <mat-option value="none">none</mat-option>
+                                <mat-option value="bearer">bearer</mat-option>
+                                <mat-option value="basic">basic</mat-option>
+                                <mat-option value="apiKey">apiKey</mat-option>
+                                <mat-option value="login">login</mat-option>
+                            </mat-select>
+                        </div>
+                        <ng-container [ngSwitch]="data.device.property.authMode">
+                            <ng-container *ngSwitchCase="'bearer'">
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-token' | translate}}</span>
+                                    <input [(ngModel)]="security.token" type="text">
+                                </div>
+                            </ng-container>
+                            <ng-container *ngSwitchCase="'basic'">
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-user' | translate}}</span>
+                                    <input [(ngModel)]="security.username" type="text">
+                                </div>
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-password' | translate}}</span>
+                                    <input [(ngModel)]="security.password" type="password">
+                                </div>
+                            </ng-container>
+                            <ng-container *ngSwitchCase="'apiKey'">
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-api-key' | translate}}</span>
+                                    <input [(ngModel)]="security.apiKey" type="text">
+                                </div>
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-header-name' | translate}}</span>
+                                    <input [(ngModel)]="data.device.property.authHeader" type="text" placeholder="X-API-Key">
+                                </div>
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-query-name' | translate}}</span>
+                                    <input [(ngModel)]="data.device.property.authQuery" type="text"
+                                        placeholder="{{'device.iothttp-optional' | translate}}">
+                                </div>
+                            </ng-container>
+                            <ng-container *ngSwitchCase="'login'">
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-user' | translate}}</span>
+                                    <input [(ngModel)]="security.username" type="text">
+                                </div>
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-password' | translate}}</span>
+                                    <input [(ngModel)]="security.password" type="password">
+                                </div>
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-login-url' | translate}}</span>
+                                    <input [(ngModel)]="data.device.property.loginUrl" type="text" placeholder="/auth">
+                                </div>
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-login-method' | translate}}</span>
+                                    <mat-select [(value)]="data.device.property.loginMethod">
+                                        <mat-option *ngFor="let m of httpMethods" [value]="m">{{ m }}</mat-option>
+                                    </mat-select>
+                                </div>
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-token-from' | translate}}</span>
+                                    <mat-select [(value)]="data.device.property.tokenFrom">
+                                        <mat-option value="json">json</mat-option>
+                                        <mat-option value="cookie">cookie</mat-option>
+                                        <mat-option value="header">header</mat-option>
+                                        <mat-option value="text">text</mat-option>
+                                    </mat-select>
+                                </div>
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-token-path' | translate}}</span>
+                                    <input [(ngModel)]="data.device.property.tokenPath" type="text" placeholder="access_token">
+                                </div>
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-cookie-name' | translate}}</span>
+                                    <input [(ngModel)]="data.device.property.cookieName" type="text" placeholder="authToken">
+                                </div>
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-token-refresh' | translate}}</span>
+                                    <input numberOnly [(ngModel)]="data.device.property.tokenRefreshMinutes" type="number" placeholder="0">
+                                </div>
+                                <div class="my-form-field">
+                                    <span>{{'device.iothttp-token-inject' | translate}}</span>
+                                    <mat-select [(value)]="data.device.property.tokenInject">
+                                        <mat-option value="headerBearer">header Bearer</mat-option>
+                                        <mat-option value="header">header custom</mat-option>
+                                        <mat-option value="query">query</mat-option>
+                                        <mat-option value="body">body</mat-option>
+                                    </mat-select>
+                                </div>
+                                <div class="my-form-field" *ngIf="data.device.property.tokenInject === 'header'">
+                                    <span>{{'device.iothttp-token-header' | translate}}</span>
+                                    <input [(ngModel)]="data.device.property.tokenHeader" type="text" placeholder="X-Token">
+                                </div>
+                                <div class="my-form-field" *ngIf="data.device.property.tokenInject === 'query'">
+                                    <span>{{'device.iothttp-token-query' | translate}}</span>
+                                    <input [(ngModel)]="data.device.property.tokenQuery" type="text" placeholder="token">
+                                </div>
+                                <div class="my-form-field" *ngIf="data.device.property.tokenInject === 'body'">
+                                    <span>{{'device.iothttp-token-body-key' | translate}}</span>
+                                    <input [(ngModel)]="data.device.property.tokenBodyKey" type="text" placeholder="authToken">
+                                </div>
+                                <div class="my-form-field iothttp-wide">
+                                    <span>{{'device.iothttp-login-body' | translate}}</span>
+                                    <textarea [(ngModel)]="data.device.property.loginBody" rows="2"
+                                        placeholder='{"username":"{username}","password":"{password}"}'></textarea>
+                                    <div class="iot-invalid" *ngIf="iotLoginBodyInvalid">{{'device.iothttp-invalid-json' | translate}}</div>
+                                </div>
+                            </ng-container>
+                        </ng-container>
+                    </div>
+                    <div class="iot-help mb10">{{'device.iothttp-placeholders-info' | translate}}</div>
+                    <div class="my-form-field block mb10">
+                        <span>{{'device.iothttp-headers' | translate}}</span>
+                        <textarea [(ngModel)]="data.device.property.headers" rows="2"
+                            placeholder='{"Accept": "application/json"}'></textarea>
+                        <div class="iot-invalid" *ngIf="iotHeadersInvalid">{{'device.iothttp-invalid-json' | translate}}</div>
+                    </div>
+                    <div class="my-form-field block mb10">
+                        <span>{{'device.iothttp-query' | translate}}</span>
+                        <textarea [(ngModel)]="data.device.property.query" rows="2"
+                            placeholder='{"api_key": "..."}'></textarea>
+                        <div class="iot-invalid" *ngIf="iotQueryInvalid">{{'device.iothttp-invalid-json' | translate}}</div>
+                    </div>
+                    <div class="my-form-field block mb10">
+                        <span>{{'device.iothttp-read-body' | translate}}</span>
+                        <textarea [(ngModel)]="data.device.property.readBody" rows="2"
+                            placeholder='{"authToken": "..."}'></textarea>
+                        <div class="iot-invalid" *ngIf="iotReadBodyInvalid">{{'device.iothttp-invalid-json' | translate}}</div>
+                    </div>
+                </div>
                 <div *ngSwitchCase="deviceType.MQTTclient">
-                    <div class="my-form-field" style="display: inline-block;margin-bottom: 10px;">
+                    <div class="mqtt-connection-row">
+                    <div class="my-form-field mqtt-address">
                         <span>{{'device.property-mqtt-address' | translate}}</span>
-                        <input [(ngModel)]="data.device.property.address" style="width: 280px" type="ip"
+                        <input [(ngModel)]="data.device.property.address" style="width: 100%" type="ip"
                             (click)="onAddressChanged()">
                     </div>
 
-                    <div class="my-form-field inbk" style="display: inline-block;margin-left: 10px;">
+                    <div class="my-form-field mqtt-timeout">
                         <span>{{'device.property-timeout' | translate}}</span>
                         <input numberOnly [(ngModel)]="data.device.property.timeout" style="width: 135px" type="number">
                     </div>
-                    <div class="my-form-field" class="my-expansion-panel">
+                    </div>
+                    <div class="my-form-field my-expansion-panel mqtt-expansion-panel">
                         <mat-expansion-panel #panelProperty (closed)="onPropertyExpand(false)"
                             (opened)="onPropertyExpand(true);">
                             <mat-expansion-panel-header class="header" [collapsedHeight]="'32px'"
@@ -379,7 +585,7 @@
                             </ng-container>
                         </mat-expansion-panel>
                     </div>
-                    <div class="my-form-field" class="my-expansion-panel">
+                    <div class="my-form-field my-expansion-panel mqtt-expansion-panel">
                         <mat-expansion-panel #panelCertificate (closed)="onPropertyExpand(false)"
                             (opened)="onPropertyExpand(true);">
                             <mat-expansion-panel-header class="header" [collapsedHeight]="'32px'"
@@ -417,9 +623,9 @@
                     </div>
                 </div>
                 <div *ngSwitchCase="deviceType.EthernetIP">
-                    <div class="my-form-field" style="display: inline-block; margin-bottom: 10px;">
+                    <div class="my-form-field block mb10">
                         <span>{{'device.property-address-port' | translate}}</span>
-                        <input [(ngModel)]="data.device.property.address" style="width: 350px" type="ip"
+                        <input [(ngModel)]="data.device.property.address" style="width: 100%" type="ip"
                             (click)="onAddressChanged()">
                     </div>
                     <div style="display: block; height: 45px;">
@@ -436,10 +642,97 @@
                         </div>
                     </div>
                 </div>
+                <div *ngSwitchCase="deviceType.GenericEthernetIP">
+                    <div class="generic-enip-config">
+                        <div class="generic-enip-address">
+                            <div class="generic-enip-address-row">
+                                <div class="my-form-field generic-enip-address-field">
+                                    <span>{{'device.enip-address' | translate}}</span>
+                                    <input id="generic-enip-address" [(ngModel)]="data.device.property.address"
+                                        [placeholder]="'device.enip-address-placeholder' | translate"
+                                        type="text" (click)="onAddressChanged()">
+                                </div>
+                                <div class="my-form-field generic-enip-search-field">
+                                    <span aria-hidden="true">&nbsp;</span>
+                                    <div class="generic-enip-search-control">
+                                        <mat-spinner *ngIf="browseLoading" diameter="20"></mat-spinner>
+                                        <button *ngIf="!browseLoading" mat-icon-button color="primary" type="button"
+                                            (click)="browseForEthernetIpDevices()"
+                                            [matTooltip]="'device.enip-find' | translate"
+                                            [attr.aria-label]="'device.enip-find' | translate">
+                                            <mat-icon>search</mat-icon>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                            <small>{{'device.enip-transport' | translate}}</small>
+                        </div>
+
+                        <div *ngIf="ethernetIpDevices.length" class="my-form-field generic-enip-discovered">
+                            <span>{{'device.enip-discovered' | translate}}</span>
+                            <mat-select [placeholder]="'device.enip-select' | translate"
+                                (selectionChange)="selectEthernetIpDevice($event.value)">
+                                <mat-option *ngFor="let found of ethernetIpDevices" [value]="found">
+                                    {{found.productName}} ({{found.socketAddress?.sin_addr}})
+                                </mat-option>
+                            </mat-select>
+                        </div>
+                        <div class="generic-enip-error" *ngIf="propertyError">{{propertyError}}</div>
+
+                        <div class="generic-enip-routing">
+                            <div class="my-form-field generic-enip-routing-toggle">
+                                <span>{{'device.property-routing' | translate}}</span>
+                                <mat-slide-toggle color="primary" [(ngModel)]="data.device.property.options">
+                                </mat-slide-toggle>
+                            </div>
+                            <div class="generic-enip-route-fields" *ngIf="data.device.property.options">
+                                <div class="my-form-field">
+                                    <span>{{'device.enip-rack' | translate}}</span>
+                                    <input numberOnly [(ngModel)]="data.device.property.rack" type="text">
+                                </div>
+                                <div class="my-form-field">
+                                    <span>{{'device.enip-slot' | translate}}</span>
+                                    <input numberOnly [(ngModel)]="data.device.property.slot" type="text">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="my-form-field generic-enip-io-port">
+                            <span>{{'device.enip-io-port' | translate}}</span>
+                            <input numberOnly [(ngModel)]="data.device.property.ioport" type="number" min="1" max="65535">
+                        </div>
+
+                        <div class="generic-enip-modules">
+                            <div class="generic-enip-modules-heading">
+                                <span>{{'device.enip-modules' | translate}}</span>
+                                <button mat-stroked-button color="primary" type="button" (click)="onAddEnipModule()">
+                                    <mat-icon>add</mat-icon>{{'device.enip-module-add' | translate}}
+                                </button>
+                            </div>
+                            <div *ngIf="!ethernetIpModules().length" class="generic-enip-empty">
+                                {{'device.enip-modules-empty' | translate}}
+                            </div>
+                            <div *ngFor="let module of ethernetIpModules()" class="generic-enip-module-row">
+                                <div>
+                                    <strong>{{module.name}}</strong>
+                                    <small>{{module.description}}</small>
+                                </div>
+                                <span>{{module.rpi}} ms</span>
+                                <button mat-icon-button type="button" (click)="onEditEnipModule(module)"
+                                    [matTooltip]="'device.enip-module-edit' | translate">
+                                    <mat-icon>edit</mat-icon>
+                                </button>
+                                <button mat-icon-button type="button" (click)="onRemoveEnipModule(module)"
+                                    [matTooltip]="'device.enip-module-delete' | translate">
+                                    <mat-icon>delete_outline</mat-icon>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
                 <div *ngSwitchCase="deviceType.OmronEthernetIP">
-                    <div class="my-form-field" style="display: inline-block; margin-bottom: 10px;">
+                    <div class="my-form-field block mb10">
                         <span>{{'device.property-address-port' | translate}}</span>
-                        <input [(ngModel)]="data.device.property.address" style="width: 350px" type="ip"
+                        <input [(ngModel)]="data.device.property.address" style="width: 100%" type="ip"
                             (click)="onAddressChanged()">
                     </div>
                 </div>
@@ -461,7 +754,7 @@
                         <mat-icon matSuffix (click)="showPassword = !showPassword" class="show-password">{{showPassword
                             ? 'visibility' : 'visibility_off'}}</mat-icon>
                     </div>
-                    <div class="my-form-field my-expansion-panel">
+                    <div class="my-form-field my-expansion-panel odbc-result-panel">
                         <mat-expansion-panel [disabled]="!data.device.property.address" #panelProperty
                             (closed)="onPropertyExpand(false)" (opened)="onPropertyExpand(true);onCheckOdbc()">
                             <mat-expansion-panel-header class="header" [collapsedHeight]="'32px'"
@@ -516,6 +809,15 @@
                             style="width: 350px" type="ip" (click)="onAddressChanged()">
                     </div>
                     <div class="mb10 block">
+                        <div class="my-form-field inbk" style="width: 100px;">
+                            <span>{{'device.property-melsec-frame' | translate}}</span>
+                            <mat-select [value]="data.device.property.frame || '1E'"
+                                (valueChange)="data.device.property.frame = $event" style="width: 80px">
+                                <mat-option *ngFor="let value of melsecFrameType" [value]="value">
+                                    {{ value }}
+                                </mat-option>
+                            </mat-select>
+                        </div>
                         <div class="my-form-field inbk tac" style="width: 100px;">
                             <span>{{'device.property-melsec-ascii' | translate}}</span>
                             <mat-slide-toggle color="primary"
@@ -525,6 +827,131 @@
                             <span>{{'device.property-melsec-octalIO' | translate}}</span>
                             <mat-slide-toggle color="primary"
                                 [(ngModel)]="data.device.property.octalIO"></mat-slide-toggle>
+                        </div>
+                    </div>
+                </div>
+                <div *ngSwitchCase="deviceType.SNMP">
+                    <div class="mb10 block">
+                        <div class="my-form-field inbk">
+                            <span>{{'device.property-snmp-target' | translate}}</span>
+                            <input [(ngModel)]="data.device.property.address" placeholder="192.168.1.10"
+                                style="width: 250px" type="ip" (click)="onAddressChanged()">
+                        </div>
+                        <div class="my-form-field inbk ml10">
+                            <span>{{'device.property-snmp-port' | translate}}</span>
+                            <input numberOnly [(ngModel)]="data.device.property.port" placeholder="161"
+                                style="width: 80px" type="text">
+                        </div>
+                    </div>
+                    <div class="mb10 block">
+                        <div class="my-form-field inbk">
+                            <span>{{'device.property-snmp-version' | translate}}</span>
+                            <mat-select [(value)]="snmpOptions.version" style="width: 100px">
+                                <mat-option *ngFor="let version of snmpVersionType | enumToArray" [value]="version.key">
+                                    {{ version.value }}
+                                </mat-option>
+                            </mat-select>
+                        </div>
+                        <div class="my-form-field inbk ml10">
+                            <span>{{'device.property-snmp-transport' | translate}}</span>
+                            <mat-select [(value)]="snmpOptions.transport" style="width: 100px">
+                                <mat-option *ngFor="let transport of snmpTransportType | enumToArray" [value]="transport.key">
+                                    {{ transport.value }}
+                                </mat-option>
+                            </mat-select>
+                        </div>
+                        <div class="my-form-field inbk ml10">
+                            <span>{{'device.property-snmp-timeout' | translate}}</span>
+                            <input numberOnly [(ngModel)]="snmpOptions.timeout" style="width: 60px" type="text">
+                        </div>
+                        <div class="my-form-field inbk ml10">
+                            <span>{{'device.property-snmp-retries' | translate}}</span>
+                            <input numberOnly [(ngModel)]="snmpOptions.retries" style="width: 40px" type="text">
+                        </div>
+                    </div>
+                    <div class="mb10 block">
+                        <div class="my-form-field inbk">
+                            <span>{{'device.property-snmp-maxOidsPerRequest' | translate}}</span>
+                            <input numberOnly [(ngModel)]="snmpOptions.maxOidsPerRequest" style="width: 120px" type="text">
+                        </div>
+                        <div class="my-form-field inbk ml10">
+                            <span>{{'device.property-snmp-offlineAfterTimeouts' | translate}}</span>
+                            <input numberOnly [(ngModel)]="snmpOptions.offlineAfterTimeouts" style="width: 210px" type="text">
+                        </div>
+                    </div>
+                    <div class="mb10 block">
+                        <div class="my-form-field inbk tac" style="width: 200px;">
+                            <span>{{'device.property-snmp-traps' | translate}}</span>
+                            <mat-slide-toggle color="primary" [(ngModel)]="snmpOptions.trapsEnabled"></mat-slide-toggle>
+                        </div>
+                        <div *ngIf="snmpOptions.trapsEnabled" class="my-form-field inbk ml10">
+                            <span>{{'device.property-snmp-trapPort' | translate}}</span>
+                            <input numberOnly [(ngModel)]="snmpOptions.trapPort" placeholder="162" style="width: 80px" type="text">
+                        </div>
+                    </div>
+                    <div class="my-form-field block mb10">
+                        <span>{{'device.property-snmp-mib' | translate}}</span>
+                        <app-file-upload destination="mibs"></app-file-upload>
+                    </div>
+                    <div class="my-form-field block mb5" style="font-size: 13px; font-weight: 500;">
+                        <span>{{'device.property-snmp-security' | translate}}</span>
+                    </div>
+                    <div *ngIf="snmpOptions.version !== snmpVersionV3" class="my-form-field block mb10">
+                        <span>{{'device.property-snmp-community' | translate}}</span>
+                        <input autocomplete="off" (keydown)="keyDownStopPropagation($event)" placeholder="public"
+                            [type]="showPassword ? 'text' : 'password'" [(ngModel)]="security.password" style="width: 315px">
+                        <mat-icon matSuffix (click)="showPassword = !showPassword" class="show-password">{{showPassword ? 'visibility' : 'visibility_off'}}</mat-icon>
+                    </div>
+                    <div *ngIf="snmpOptions.version === snmpVersionV3">
+                        <div class="mb10 block">
+                            <div class="my-form-field inbk">
+                                <span>{{'device.property-snmp-username' | translate}}</span>
+                                <input [(ngModel)]="security.username" style="width: 180px" type="text">
+                            </div>
+                            <div class="my-form-field inbk ml10">
+                                <span>{{'device.property-snmp-securityLevel' | translate}}</span>
+                                <mat-select [(value)]="snmpOptions.securityLevel" style="width: 150px">
+                                    <mat-option *ngFor="let level of snmpSecurityLevelType | enumToArray" [value]="level.key">
+                                        {{ level.value }}
+                                    </mat-option>
+                                </mat-select>
+                            </div>
+                        </div>
+                        <div *ngIf="snmpOptions.securityLevel !== snmpSecurityLevelNoAuthNoPriv" class="mb10 block">
+                            <div class="my-form-field inbk">
+                                <span>{{'device.property-snmp-authProtocol' | translate}}</span>
+                                <mat-select [(value)]="snmpOptions.authProtocol" style="width: 100px">
+                                    <mat-option *ngFor="let protocol of snmpAuthProtocolType | enumToArray" [value]="protocol.key">
+                                        {{ protocol.value }}
+                                    </mat-option>
+                                </mat-select>
+                            </div>
+                            <div class="my-form-field inbk ml10">
+                                <span>{{'device.property-snmp-authKey' | translate}}</span>
+                                <input autocomplete="off" (keydown)="keyDownStopPropagation($event)"
+                                    [type]="showPassword ? 'text' : 'password'" [(ngModel)]="security.password" style="width: 205px">
+                                <mat-icon matSuffix (click)="showPassword = !showPassword" class="show-password">{{showPassword ? 'visibility' : 'visibility_off'}}</mat-icon>
+                            </div>
+                        </div>
+                        <div *ngIf="snmpOptions.securityLevel === snmpSecurityLevelAuthPriv" class="mb10 block">
+                            <div class="my-form-field inbk">
+                                <span>{{'device.property-snmp-privProtocol' | translate}}</span>
+                                <mat-select [(value)]="snmpOptions.privProtocol" style="width: 100px">
+                                    <mat-option *ngFor="let protocol of snmpPrivProtocolType | enumToArray" [value]="protocol.key">
+                                        {{ protocol.value }}
+                                    </mat-option>
+                                </mat-select>
+                            </div>
+                            <div class="my-form-field inbk ml10">
+                                <span>{{'device.property-snmp-privKey' | translate}}</span>
+                                <input autocomplete="off" (keydown)="keyDownStopPropagation($event)"
+                                    [type]="showPrivKey ? 'text' : 'password'" [(ngModel)]="security.privKey" style="width: 205px">
+                                <mat-icon matSuffix (click)="showPrivKey = !showPrivKey" class="show-password">{{showPrivKey ? 'visibility' : 'visibility_off'}}</mat-icon>
+                            </div>
+                        </div>
+                        <div class="my-form-field block mb10">
+                            <span>{{'device.property-snmp-context' | translate}}</span>
+                            <input [(ngModel)]="snmpOptions.context" style="width: 350px" type="text">
                         </div>
                     </div>
                 </div>

@@ -3,6 +3,28 @@
 
 const fs = require('fs');
 const path = require('path');
+const jwt = require('jsonwebtoken');
+
+const BASE_PATH = (process.env.BASE_PATH || '').replace(/\/+$/, '');
+
+function getPathWithoutBasePath(requestPath, basePath = BASE_PATH) {
+    if (!basePath) return requestPath;
+    if (requestPath === basePath) return '/';
+    if (requestPath.startsWith(basePath + '/')) {
+        return requestPath.slice(basePath.length);
+    }
+    return requestPath;
+}
+
+function shouldBypassSpaCatchAll(requestPath, basePath = BASE_PATH) {
+    const routePath = getPathWithoutBasePath(requestPath, basePath);
+    return routePath === '/api' ||
+        routePath.startsWith('/api/') ||
+        routePath.includes('.') ||
+        routePath.startsWith('/nodered') ||
+        routePath.startsWith('/dashboard');
+}
+
 
 const BLOCKED_DEVICE_PROPERTY_KEYS = new Set([
     '__proto__',
@@ -71,6 +93,89 @@ function isSafeDevicePropertyValue(value) {
     return value === null || ['string', 'number', 'boolean'].includes(typeof value);
 }
 
+function normalizeScriptParameters(script, params) {
+    const defaults = script?.parameters || [];
+    if (params === undefined || params === null || params === '') {
+        return defaults;
+    }
+    if (Array.isArray(params)) {
+        return params.length ? params : defaults;
+    }
+    if (typeof params === 'object' && !Array.isArray(params)) {
+        const keys = Object.keys(params);
+        if (!keys.length) {
+            return defaults;
+        }
+        const definitions = Array.isArray(script?.parameters) ? script.parameters : [];
+        const hasNamedMatch = definitions.some(p => p && typeof p === 'object' && p.name && Object.prototype.hasOwnProperty.call(params, p.name));
+        if (hasNamedMatch) {
+            return definitions.map(p => {
+                if (p && typeof p === 'object' && p.name && Object.prototype.hasOwnProperty.call(params, p.name)) {
+                    return params[p.name];
+                }
+                return p;
+            });
+        }
+    }
+    return [params];
+}
+
+function createNodeRedRuntimeHelpers(runtime, devices) {
+    return {
+        setView(viewName, force) {
+            runtime.scriptSendCommand({
+                command: 'SETVIEW',
+                params: [viewName, force],
+            });
+            return true;
+        },
+        openCard(viewName, options) {
+            runtime.scriptSendCommand({
+                command: 'OPENCARD',
+                params: [viewName, options === undefined ? {} : options],
+            });
+            return true;
+        },
+        enableDevice(deviceName, enable) {
+            devices.enableDevice(deviceName, enable);
+            return true;
+        },
+        getDevice(deviceName, includeTags = true) {
+            const device = runtime.project.getDevice(deviceName);
+            if (!device) return null;
+
+            const statuses = typeof devices.getDevicesStatus === 'function' ? devices.getDevicesStatus() : {};
+            const summary = {
+                id: device.id,
+                name: device.name,
+                type: device.type,
+                enabled: device.enabled !== false,
+                status: statuses?.[device.id] ?? null,
+            };
+
+            if (includeTags) {
+                summary.tags = Object.values(device.tags || {}).map(tag => ({
+                    id: tag.id,
+                    name: tag.name,
+                }));
+            }
+
+            return summary;
+        },
+        getTagDaqSettings: devices.getTagDaqSettings,
+        setTagDaqSettings: devices.setTagDaqSettings,
+        async runScript(scriptName, params) {
+            const scripts = await runtime.project.getScripts();
+            const script = scripts?.find(s => s.name === scriptName);
+            if (!script) throw new Error(`Script '${scriptName}' not found`);
+
+            const scriptToRun = JSON.parse(JSON.stringify(script));
+            scriptToRun.parameters = normalizeScriptParameters(scriptToRun, params);
+            return runtime.scriptsMgr.runScript(scriptToRun, false);
+        },
+    };
+}
+
 function createDevicePropertyHelpers(devices) {
     return {
         getDeviceProperty(deviceName, property) {
@@ -131,6 +236,48 @@ const NODE_RED_AUTH_COOKIE_OPTIONS = {
     sameSite: 'lax',
 };
 
+function isAuthorizedNodeRedWebSocket(request, { settings, authJwt }) {
+    if (!settings.secureEnabled || settings.nodeRedAuthMode === 'legacy-open') {
+        return true;
+    }
+
+    const requestUrl = new URL(request.url || '/', 'http://localhost');
+    const requestPath = getPathWithoutBasePath(requestUrl.pathname);
+    if (!requestPath.startsWith('/nodered/')) {
+        return true;
+    }
+
+    const cookies = (request.headers.cookie || '').split(';');
+    const cookieToken = cookies.reduce((value, cookie) => {
+        const [name, ...parts] = cookie.trim().split('=');
+        return name === 'nodered_auth' ? parts.join('=') : value;
+    }, null);
+    const token = request.headers['x-access-token'] || requestUrl.searchParams.get('token') || cookieToken;
+    if (!token) return false;
+
+    try {
+        const decoded = jwt.verify(token, authJwt.secretCode);
+        return !!decoded?.id && decoded.type !== 'refresh' &&
+            !authJwt.isGuestUser(decoded.id, decoded.groups) &&
+            authJwt.haveAdminPermission(decoded.groups);
+    } catch {
+        return false;
+    }
+}
+
+function installNodeRedWebSocketAuth(server, { settings, authJwt }) {
+    // Express middleware does not run for HTTP upgrade requests. Run this before
+    // Node-RED's upgrade listeners so unauthorized sockets cannot reach /comms.
+    server.prependListener('upgrade', (request, socket) => {
+        const requestPath = getPathWithoutBasePath(new URL(request.url || '/', 'http://localhost').pathname);
+        if (!requestPath.startsWith('/nodered/')) return;
+        if (isAuthorizedNodeRedWebSocket(request, { settings, authJwt })) return;
+
+        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        socket.destroy();
+    });
+}
+
 const verifyApiKey = (runtime, apiKey) => {
     return runtime.apiKeys.getApiKeys().then(stored => {
         const now = Date.now();
@@ -187,6 +334,9 @@ function createNodeRedAuthMiddleware({ settings, runtime, logger, authJwt }) {
                 if (!decoded?.id || decoded.type === 'refresh' || authJwt.isGuestUser(decoded.id, decoded.groups)) {
                     return res.status(403).json({ error: "forbidden_error", message: "Authenticated user required!" });
                 }
+                if (!authJwt.haveAdminPermission(decoded.groups)) {
+                    return res.status(403).json({ error: "forbidden_error", message: "Administrator access required!" });
+                }
                 if (queryToken) {
                     res.cookie('nodered_auth', token, {
                         ...NODE_RED_AUTH_COOKIE_OPTIONS,
@@ -226,6 +376,7 @@ async function mountNodeRedIfInstalled({ app, server, settings, runtime, logger,
 
     const devices = require(path.join(settings.appDir, 'runtime/devices'));
     const devicePropertyHelpers = createDevicePropertyHelpers(devices);
+    const nodeRedRuntimeHelpers = createNodeRedRuntimeHelpers(runtime, devices);
 
     // Minimal Node-RED settings; extend only what is really needed
     const redSettings = {
@@ -249,6 +400,7 @@ async function mountNodeRedIfInstalled({ app, server, settings, runtime, logger,
             // Expose essential FUXA runtime helpers
             fuxa: {
                 runtime,
+                ...nodeRedRuntimeHelpers,
                 getTag: devices.getTagValue,
                 setTag: devices.setTagValue,
                 getDaq: require(path.join(settings.appDir, 'runtime/storage/daqstorage')).getNodeValues,
@@ -283,12 +435,6 @@ async function mountNodeRedIfInstalled({ app, server, settings, runtime, logger,
                     const scripts = await runtime.project.getScripts();
                     return scripts ? scripts.map(s => ({ id: s.id, name: s.name })) : [];
                 },
-                runScript: async (scriptName, params) => {
-                    const scripts = await runtime.project.getScripts();
-                    const script = scripts?.find(s => s.name === scriptName);
-                    if (!script) throw new Error(`Script '${scriptName}' not found`);
-                    return runtime.scriptsMgr.runScript(script, null, params);
-                },
             },
 
             // Common Node.js stdlib modules handy in flows
@@ -319,6 +465,7 @@ async function mountNodeRedIfInstalled({ app, server, settings, runtime, logger,
     };
 
     // Initialize Node-RED on the existing HTTP server (must be done before server.listen)
+    installNodeRedWebSocketAuth(server, { settings, authJwt });
     RED.init(server, redSettings);
 
     const allowDashboard = createNodeRedAuthMiddleware({ settings, runtime, logger, authJwt });
@@ -381,11 +528,8 @@ async function mountNodeRedIfInstalled({ app, server, settings, runtime, logger,
         // Catch-all route for SPA - serve Angular index.html for client routes
         // Exclude API routes and static assets
         app.get('*', (req, res, next) => {
-            // Skip API routes and static assets
-            if (req.path.startsWith('/api/') ||
-                req.path.includes('.') ||
-                req.path.startsWith('/nodered') ||
-                req.path.startsWith('/dashboard')) {
+            // Skip API routes and static assets, including routes below BASE_PATH.
+            if (shouldBypassSpaCatchAll(req.path)) {
                 return next();
             }
             res.sendFile(path.join(settings.httpStatic, 'index.html'));
@@ -395,4 +539,14 @@ async function mountNodeRedIfInstalled({ app, server, settings, runtime, logger,
     logger.info('[Node-RED] Started at /nodered');
 }
 
-module.exports = { mountNodeRedIfInstalled, createNodeRedAuthMiddleware, createDevicePropertyHelpers };
+module.exports = {
+    mountNodeRedIfInstalled,
+    createNodeRedAuthMiddleware,
+    isAuthorizedNodeRedWebSocket,
+    installNodeRedWebSocketAuth,
+    createDevicePropertyHelpers,
+    createNodeRedRuntimeHelpers,
+    normalizeScriptParameters,
+    getPathWithoutBasePath,
+    shouldBypassSpaCatchAll,
+};
