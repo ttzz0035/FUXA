@@ -1197,6 +1197,9 @@
     "device.property-snmp-scan-scanning": "Walking…",
     "device.property-snmp-scan-found": "Found",
     "device.property-snmp-scan-truncated": "truncated to max results",
+    // AddNewUIProperty
+    "device.property-opentelemetry-endpoint": "Collector Endpoint",
+    "device.property-opentelemetry-serviceName": "Service Name",
     "device.browsetopics-property-title": "Broker Topics to subscribe and publish",
     "device.browsetopics-property-sub": "Subscribe",
     "device.browsetopics-property-pub": "Publish",
